@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+**/.kivy/
+**/logs/
+.env
+.env.*
+!.env.example
