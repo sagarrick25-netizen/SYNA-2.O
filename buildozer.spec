@@ -40,6 +40,10 @@ android.allow_backup = False
 # Keep the SDL2 bootstrap used by Kivy.
 p4a.bootstrap = sdl2
 
+# Use the updated python-for-android branch to address the previous
+# temporary build-environment pip/capture_logging failure.
+p4a.branch = develop
+
 [buildozer]
 
 # Log level (0 = error only, 2 = debug)
