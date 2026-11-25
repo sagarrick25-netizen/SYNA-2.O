@@ -1,7 +1,31 @@
+# Python
 __pycache__/
 *.py[cod]
-**/.kivy/
-**/logs/
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Kivy
+.kivy/
+
+# Logs
+logs/
+*.log
+
+# Secrets
 .env
 .env.*
 !.env.example
+
+# Build artifacts
+build/
+dist/
+bin/
+.buildozer/
+
+# IDE
+.vscode/
+.idea/
