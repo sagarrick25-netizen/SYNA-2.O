@@ -128,6 +128,16 @@ def _diagnostic_excepthook(exc_type, exc_value, exc_tb) -> None:
 sys.excepthook = _diagnostic_excepthook
 _write_diagnostic("\n========== SYNA STARTUP ==========")
 
+# Initialize the new startup diagnostics module after the legacy logger.
+# This keeps the existing startup and UI code unchanged.
+try:
+    from startup_diagnostics import initialize_diagnostics
+    startup_diagnostics = initialize_diagnostics()
+    startup_diagnostics.checkpoint("main.py diagnostics connection complete")
+except Exception:
+    _write_diagnostic("startup_diagnostics.py could not be initialized:")
+    _write_diagnostic(traceback.format_exc())
+
 
 # ===========================================================================
 # Application imports
@@ -805,8 +815,6 @@ class SynaApp(MDApp):
 # ===========================================================================
 
 if __name__ == "__main__":
-
-    sys.excepthook = _diagnostic_excepthook
 
     _write_diagnostic(
         "Imports completed; launching SynaApp().run()"
