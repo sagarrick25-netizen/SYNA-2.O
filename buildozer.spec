@@ -16,7 +16,7 @@ version = 0.1.0
 
 # Python + Kivy application dependencies.
 # KivyMD is required by main.py and multiple UI modules.
-requirements = python3,kivy==2.3.1,kivymd==2.0.0,materialyoucolor==3.0.3
+requirements = python3,kivy==2.3.1,kivymd==2.0.0,materialyoucolor==3.0.3,materialshapes,pycairo,pillow,exceptiongroup,asyncgui,asynckivy,android
 
 # Portrait Android application.
 orientation = portrait
