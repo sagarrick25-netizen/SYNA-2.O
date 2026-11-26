@@ -1,22 +1,23 @@
 
 """
-SYNA 2.0 - Startup Diagnostics
+SYNA 2.0 - Startup Diagnostics Engine
 File: startup_diagnostics.py
 
-Purpose:
-- Record application startup checkpoints.
-- Capture uncaught Python exceptions.
-- Capture uncaught thread exceptions.
-- Record Python warnings.
-- Keep diagnostic logs in Android app-private storage.
-- Avoid requiring broad Android storage permissions.
+Android-first diagnostic logging for Kivy / python-for-android.
 
-This module does not modify the SYNA UI.
+Primary storage:
+    Android app-specific external files directory:
+    Android/data/<package>/files/diagnostics/
+
+Fallback:
+    Android app-private storage or Python home directory.
+
+No broad external-storage permission is required.
 """
 
 import os
 import sys
-import time
+import atexit
 import threading
 import traceback
 import warnings
@@ -25,94 +26,221 @@ from datetime import datetime
 
 
 class StartupDiagnostics:
-    """Lightweight diagnostic and startup logging manager."""
 
     def __init__(self, app_name="SYNA 2.0"):
         self.app_name = app_name
         self._lock = threading.RLock()
         self._initialized = False
+        self._shutdown = False
+
         self._log_file = None
+        self._state_file = None
+        self._storage_type = "not initialized"
+
         self._previous_excepthook = sys.excepthook
         self._previous_thread_hook = getattr(
             threading, "excepthook", None
         )
         self._previous_warning_hook = warnings.showwarning
+        self._previous_unraisable_hook = getattr(
+            sys, "unraisablehook", None
+        )
 
     @property
     def log_file(self):
-        """Return the current diagnostic log path."""
         return self._log_file
 
-    def _get_log_directory(self):
+    @property
+    def storage_type(self):
+        return self._storage_type
+
+    # ---------------------------------------------------------
+    # STORAGE LOCATION
+    # ---------------------------------------------------------
+
+    def _get_android_external_directory(self):
         """
-        Select a writable application-private directory.
+        Obtain Android's app-specific external files directory.
 
-        Android:
-            Uses ANDROID_DATA or HOME when available.
-        Other environments:
-            Uses the current user's home directory.
+        Expected result:
+        /storage/emulated/0/Android/data/<package>/files
         """
-
-        candidates = []
-
-        home = os.environ.get("HOME")
-        if home:
-            candidates.append(
-                os.path.join(home, ".syna", "diagnostics")
-            )
-
-        android_data = os.environ.get("ANDROID_DATA")
-        if android_data and home:
-            candidates.append(
-                os.path.join(home, ".syna", "diagnostics")
-            )
 
         try:
+            from jnius import autoclass
+
+            PythonActivity = autoclass(
+                "org.kivy.android.PythonActivity"
+            )
+
+            activity = PythonActivity.mActivity
+
+            if activity is None:
+                return None
+
+            directory = activity.getExternalFilesDir(None)
+
+            if directory is None:
+                return None
+
+            path = directory.getAbsolutePath()
+
+            if path and os.path.isdir(os.path.dirname(path)):
+                return str(path)
+
+        except Exception:
+            pass
+
+        return None
+
+    def _get_storage_directory(self):
+        """
+        Select the best writable location.
+
+        Android APK:
+            Prefer getExternalFilesDir().
+
+        Fallback:
+            ANDROID_PRIVATE, then HOME.
+        """
+
+        android_external = (
+            self._get_android_external_directory()
+        )
+
+        if android_external:
+            try:
+                directory = os.path.join(
+                    android_external,
+                    "diagnostics"
+                )
+
+                os.makedirs(directory, exist_ok=True)
+
+                test_path = os.path.join(
+                    directory,
+                    ".syna_write_test"
+                )
+
+                with open(
+                    test_path, "w", encoding="utf-8"
+                ) as file:
+                    file.write("SYNA diagnostic storage test")
+
+                os.remove(test_path)
+
+                self._storage_type = (
+                    "Android app-specific external storage"
+                )
+
+                return directory
+
+            except Exception:
+                pass
+
+        # Android private storage fallback.
+        android_private = os.environ.get("ANDROID_PRIVATE")
+
+        if android_private:
+            candidates = [
+                os.path.join(
+                    android_private,
+                    "diagnostics"
+                )
+            ]
+        else:
+            candidates = []
+
+        # Python / Pydroid fallback.
+        home = os.path.expanduser("~")
+
+        if home:
             candidates.append(
                 os.path.join(
-                    os.path.expanduser("~"),
+                    home,
                     ".syna",
                     "diagnostics"
                 )
             )
-        except Exception:
-            pass
 
         for directory in candidates:
             try:
                 os.makedirs(directory, exist_ok=True)
 
-                test_file = os.path.join(
-                    directory, ".write_test"
+                test_path = os.path.join(
+                    directory,
+                    ".syna_write_test"
                 )
 
-                with open(test_file, "w", encoding="utf-8") as f:
-                    f.write("ok")
+                with open(
+                    test_path, "w", encoding="utf-8"
+                ) as file:
+                    file.write("SYNA diagnostic storage test")
 
-                os.remove(test_file)
+                os.remove(test_path)
+
+                self._storage_type = (
+                    "Application-private fallback storage"
+                )
+
                 return directory
 
             except Exception:
                 continue
 
-        # Last-resort fallback.
-        return os.getcwd()
+        # Last-resort location.
+        directory = os.path.join(
+            os.getcwd(),
+            "syna_diagnostics"
+        )
+
+        os.makedirs(directory, exist_ok=True)
+
+        self._storage_type = "Working-directory fallback"
+
+        return directory
+
+    # ---------------------------------------------------------
+    # INITIALIZATION
+    # ---------------------------------------------------------
 
     def initialize(self):
-        """Initialize logging and install exception handlers."""
 
         if self._initialized:
-            return
+            return self
 
         try:
-            directory = self._get_log_directory()
+            directory = self._get_storage_directory()
 
             self._log_file = os.path.join(
-                directory, "SYNA_startup.log"
+                directory,
+                "SYNA_startup.log"
             )
+
+            self._state_file = os.path.join(
+                directory,
+                "SYNA_session.state"
+            )
+
+            # Check whether the previous process recorded
+            # a clean shutdown.
+            previous_state = None
+
+            try:
+                if os.path.exists(self._state_file):
+                    with open(
+                        self._state_file,
+                        "r",
+                        encoding="utf-8"
+                    ) as file:
+                        previous_state = file.read().strip()
+
+            except Exception:
+                previous_state = None
 
             self._initialized = True
 
+            # Install Python exception handlers.
             sys.excepthook = self._handle_exception
 
             if hasattr(threading, "excepthook"):
@@ -120,27 +248,74 @@ class StartupDiagnostics:
                     self._handle_thread_exception
                 )
 
+            if hasattr(sys, "unraisablehook"):
+                sys.unraisablehook = (
+                    self._handle_unraisable_exception
+                )
+
             warnings.showwarning = self._handle_warning
 
-            self.log(
-                "=" * 55
-                + "\nSYNA STARTUP DIAGNOSTICS INITIALIZED"
-            )
+            # Mark this process as running.
+            self._write_session_state("RUNNING")
 
+            # Register normal Python shutdown handling.
+            atexit.register(self.shutdown)
+
+            self.log("=" * 60)
+            self.log("SYNA STARTUP DIAGNOSTICS INITIALIZED")
             self.log("Application: " + self.app_name)
             self.log("Python version: " + sys.version)
             self.log("Platform: " + platform.platform())
+            self.log("Storage type: " + self._storage_type)
             self.log("Log file: " + str(self._log_file))
 
-            self.checkpoint("Diagnostic engine initialized")
+            if previous_state == "RUNNING":
+                self.log(
+                    "PREVIOUS SESSION DID NOT RECORD A CLEAN "
+                    "SHUTDOWN. Possible causes include a native "
+                    "crash, Android process termination, or "
+                    "force-stop.",
+                    level="WARNING"
+                )
+
+            self.checkpoint(
+                "Diagnostic engine initialized"
+            )
+
+            return self
 
         except Exception:
-            # Never prevent the application from starting
-            # because diagnostic initialization failed.
             self._initialized = False
+            return self
+
+    # ---------------------------------------------------------
+    # SESSION STATE
+    # ---------------------------------------------------------
+
+    def _write_session_state(self, state):
+
+        if not self._state_file:
+            return
+
+        try:
+            with self._lock:
+                with open(
+                    self._state_file,
+                    "w",
+                    encoding="utf-8"
+                ) as file:
+                    file.write(state)
+                    file.flush()
+                    os.fsync(file.fileno())
+
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------
+    # LOG WRITER
+    # ---------------------------------------------------------
 
     def log(self, message, level="INFO"):
-        """Write a diagnostic message to the log file."""
 
         if not self._log_file:
             return
@@ -150,7 +325,8 @@ class StartupDiagnostics:
         )
 
         entry = (
-            f"[{timestamp}] [{level}] {message}\n"
+            f"[{timestamp}] [{level}] "
+            f"{message}\n"
         )
 
         try:
@@ -160,55 +336,70 @@ class StartupDiagnostics:
                     "a",
                     encoding="utf-8"
                 ) as file:
+
                     file.write(entry)
                     file.flush()
                     os.fsync(file.fileno())
 
         except Exception:
-            # Logging failure must not crash SYNA.
+            # Diagnostic failures must never crash SYNA.
             pass
 
     def checkpoint(self, message):
-        """Record a startup or application checkpoint."""
         self.log(message, level="CHECKPOINT")
 
     def error(self, message):
-        """Record an application error message."""
         self.log(message, level="ERROR")
 
-    def exception(self, message="Exception captured"):
-        """Record the currently handled exception."""
+    def exception(self, message="Handled exception"):
+
         self.log(
             message + "\n" + traceback.format_exc(),
             level="EXCEPTION"
         )
 
-    def _handle_exception(self, exc_type, exc_value, exc_tb):
-        """Capture uncaught main-thread Python exceptions."""
+    # ---------------------------------------------------------
+    # MAIN THREAD EXCEPTIONS
+    # ---------------------------------------------------------
+
+    def _handle_exception(
+        self, exc_type, exc_value, exc_tb
+    ):
 
         try:
             formatted = "".join(
                 traceback.format_exception(
-                    exc_type, exc_value, exc_tb
+                    exc_type,
+                    exc_value,
+                    exc_tb
                 )
             )
 
             self.log(
-                "UNCAUGHT PYTHON EXCEPTION:\n" + formatted,
+                "UNCAUGHT PYTHON EXCEPTION:\n"
+                + formatted,
                 level="CRITICAL"
             )
 
+            self._write_session_state(
+                "PYTHON_EXCEPTION"
+            )
+
         finally:
-            # Preserve the original exception behavior.
             try:
                 self._previous_excepthook(
-                    exc_type, exc_value, exc_tb
+                    exc_type,
+                    exc_value,
+                    exc_tb
                 )
             except Exception:
                 pass
 
+    # ---------------------------------------------------------
+    # THREAD EXCEPTIONS
+    # ---------------------------------------------------------
+
     def _handle_thread_exception(self, args):
-        """Capture uncaught exceptions from Python threads."""
 
         try:
             formatted = "".join(
@@ -232,6 +423,40 @@ class StartupDiagnostics:
                 except Exception:
                     pass
 
+    # ---------------------------------------------------------
+    # UNRAISABLE EXCEPTIONS
+    # ---------------------------------------------------------
+
+    def _handle_unraisable_exception(self, args):
+
+        try:
+            formatted = "".join(
+                traceback.format_exception(
+                    args.exc_type,
+                    args.exc_value,
+                    args.exc_traceback
+                )
+            )
+
+            self.log(
+                "UNRAISABLE PYTHON EXCEPTION:\n"
+                + str(args.err_msg)
+                + "\n"
+                + formatted,
+                level="CRITICAL"
+            )
+
+        finally:
+            if self._previous_unraisable_hook:
+                try:
+                    self._previous_unraisable_hook(args)
+                except Exception:
+                    pass
+
+    # ---------------------------------------------------------
+    # PYTHON WARNINGS
+    # ---------------------------------------------------------
+
     def _handle_warning(
         self,
         message,
@@ -241,7 +466,6 @@ class StartupDiagnostics:
         file=None,
         line=None
     ):
-        """Capture Python warnings."""
 
         try:
             self.log(
@@ -263,50 +487,42 @@ class StartupDiagnostics:
             except Exception:
                 pass
 
+    # ---------------------------------------------------------
+    # APPLICATION SHUTDOWN
+    # ---------------------------------------------------------
+
     def shutdown(self):
-        """Record application shutdown."""
 
-        self.checkpoint("SYNA application shutting down")
+        if self._shutdown:
+            return
 
-        if sys.excepthook == self._handle_exception:
-            sys.excepthook = self._previous_excepthook
+        self._shutdown = True
 
-        if (
-            hasattr(threading, "excepthook")
-            and threading.excepthook
-            == self._handle_thread_exception
-        ):
-            if self._previous_thread_hook:
-                threading.excepthook = (
-                    self._previous_thread_hook
-                )
+        self.checkpoint(
+            "SYNA application shutdown completed"
+        )
 
-        if warnings.showwarning == self._handle_warning:
-            warnings.showwarning = (
-                self._previous_warning_hook
-            )
+        self._write_session_state("CLEAN_SHUTDOWN")
 
 
-# Global diagnostic manager.
+# -------------------------------------------------------------
+# GLOBAL DIAGNOSTIC INSTANCE
+# -------------------------------------------------------------
+
 startup_diagnostics = StartupDiagnostics()
 
 
 def initialize_diagnostics():
-    """Initialize the global diagnostic manager."""
-    startup_diagnostics.initialize()
-    return startup_diagnostics
+    return startup_diagnostics.initialize()
 
 
 def log_checkpoint(message):
-    """Convenience function for startup checkpoints."""
     startup_diagnostics.checkpoint(message)
 
 
 def log_error(message):
-    """Convenience function for application errors."""
     startup_diagnostics.error(message)
 
 
-def log_exception(message="Exception captured"):
-    """Convenience function for handled exceptions."""
+def log_exception(message="Handled exception"):
     startup_diagnostics.exception(message)
