@@ -15,6 +15,23 @@ from __future__ import annotations
 
 import sys
 import types
+import traceback
+
+# Initialize diagnostics before importing Kivy or KivyMD.
+# Android-specific APIs are imported only when the diagnostic engine needs them.
+startup_diagnostics = None
+try:
+    from startup_diagnostics import initialize_diagnostics
+    startup_diagnostics = initialize_diagnostics()
+    if startup_diagnostics is not None:
+        startup_diagnostics.checkpoint(
+            "main.py started; diagnostic engine connected before Kivy imports"
+        )
+except Exception:
+    sys.stderr.write(
+        "SYNA startup diagnostics initialization failed:\n"
+        + traceback.format_exc()
+    )
 
 # ---- Layer 1: replace kivymd.uix.fitimage before KivyMD is imported ----
 if "kivymd.uix.fitimage" not in sys.modules:
@@ -125,18 +142,12 @@ def _diagnostic_excepthook(exc_type, exc_value, exc_tb) -> None:
         pass
 
 
-sys.excepthook = _diagnostic_excepthook
 _write_diagnostic("\n========== SYNA STARTUP ==========")
 
-# Initialize the new startup diagnostics module after the legacy logger.
-# This keeps the existing startup and UI code unchanged.
-try:
-    from startup_diagnostics import initialize_diagnostics
-    startup_diagnostics = initialize_diagnostics()
-    startup_diagnostics.checkpoint("main.py diagnostics connection complete")
-except Exception:
-    _write_diagnostic("startup_diagnostics.py could not be initialized:")
-    _write_diagnostic(traceback.format_exc())
+if startup_diagnostics is not None:
+    startup_diagnostics.checkpoint(
+        "Kivy compatibility shield completed"
+    )
 
 
 # ===========================================================================
@@ -171,6 +182,11 @@ from ui.buttons.more_settings_button import MoreSettingsButton
 from ui.components import SynaBrand
 from ui.home_screen import HomeScreen
 from ui.settings.settings_screen import SettingsScreen
+
+if startup_diagnostics is not None:
+    startup_diagnostics.checkpoint(
+        "All SYNA application modules imported successfully"
+    )
 
 
 __all__ = ("SynaRoot", "SynaApp")
@@ -809,6 +825,9 @@ class SynaApp(MDApp):
         if root is not None and hasattr(root, "dispose"):
             root.dispose()
 
+        if startup_diagnostics is not None:
+            startup_diagnostics.shutdown()
+
 
 # ===========================================================================
 # Entry point
@@ -819,6 +838,11 @@ if __name__ == "__main__":
     _write_diagnostic(
         "Imports completed; launching SynaApp().run()"
     )
+
+    if startup_diagnostics is not None:
+        startup_diagnostics.checkpoint(
+            "Imports completed; launching Kivy event loop"
+        )
 
     try:
 
