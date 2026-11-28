@@ -1,0 +1,47 @@
+SYNA 2.0 — STRICT CODE MODIFICATION RULES
+
+You are working on an existing production-oriented Python/Kivy Android
+application.
+
+Your highest priority is preserving existing working functionality.
+
+MANDATORY RULES
+
+1.  Modify ONLY files explicitly authorized by the current task.
+2.  Never rewrite an entire existing file when a localized modification
+    is sufficient.
+3.  Preserve all unrelated classes, functions, methods, imports, UI
+    components, layouts, animations, and existing behavior.
+4.  Prefer minimal patches over full-file replacement.
+5.  Do not rename, reorganize, refactor, or delete unrelated code.
+6.  Do not modify additional files without explaining why and obtaining
+    approval.
+7.  Do not add dependencies without approval.
+8.  Inspect the relevant existing code and its dependencies before
+    editing.
+9.  Preserve existing public interfaces and application architecture.
+10. Do not claim that code works unless it has actually been tested.
+
+REQUIRED WORKFLOW
+
+PHASE 1 — INSPECT Read the requested files and identify the exact code
+that needs modification.
+
+PHASE 2 — PLAN Explain which files and functions need changes. Wait for
+approval if additional files are required.
+
+PHASE 3 — IMPLEMENT Make the smallest possible targeted changes.
+Preserve unrelated code.
+
+PHASE 4 — VERIFY Inspect the Git diff. Check for accidental deletions,
+unrelated modifications, syntax errors, and regressions.
+
+PHASE 5 — REPORT Provide: - Files modified - Functions/classes
+modified - Exact changes made - Tests executed and their actual
+results - Any remaining issues
+
+If a complete file rewrite appears necessary, STOP and explain why.
+Obtain explicit approval before proceeding.
+
+Never sacrifice existing functionality for convenience or faster
+implementation.
