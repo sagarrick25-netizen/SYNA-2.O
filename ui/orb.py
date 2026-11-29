@@ -17,10 +17,11 @@ Compatibility:
     AnimatedOrb is retained as an alias of PlasmaOrb.
 """
 
+import logging
 from math import exp
 
 from kivy.clock import Clock
-from kivy.graphics import RenderContext, Rectangle
+from kivy.graphics import Color, RenderContext, Rectangle
 from kivy.uix.widget import Widget
 
 
@@ -197,7 +198,7 @@ void main() {
 # PLASMA ORB WIDGET
 # ---------------------------------------------------------
 
-class PlasmaOrb(Widget):
+class _LegacyPlasmaOrb(Widget):
 
     FRAME_INTERVAL = 1.0 / 30.0
     MAX_DELTA = 0.05
@@ -547,4 +548,146 @@ class PlasmaOrb(Widget):
 
 
 # Backward-compatible class name
+FRAGMENT_SHADER_V2 = """
+$HEADER$
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform vec3 u_core_col;
+uniform vec3 u_outer_col;
+uniform float u_energy;
+uniform float u_state_mode;
+
+float hash21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float noise2d(vec2 p) {
+    vec2 i = floor(p); vec2 f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), u.x), mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), u.x), u.y);
+}
+void main(void) {
+    vec2 res = max(u_resolution, vec2(1.0)); float min_dim = max(1.0, min(res.x, res.y));
+    vec2 uv = (gl_FragCoord.xy - 0.5 * res) / min_dim; float r = length(uv); float angle = atan(uv.y, uv.x);
+    float state_wave = 0.0;
+    if (u_state_mode < 0.5) state_wave = 0.010 * sin(u_time * 1.7);
+    else if (u_state_mode < 1.5) state_wave = 0.018 * sin(r * 32.0 - u_time * 4.8) * smoothstep(0.28, 0.02, r);
+    else if (u_state_mode < 2.5) state_wave = 0.022 * sin(angle * 3.0 + r * 20.0 - u_time * 6.2);
+    else { float beat = 0.5 + 0.5 * sin(u_time * 8.5) * cos(u_time * 3.6); state_wave = 0.026 * beat * sin(r * 18.0 - u_time * 7.2); }
+    float r_eff = max(0.001, r - state_wave); float swirl = angle + 2.4 * r_eff - u_time * (0.65 + 0.45 * u_energy);
+    vec2 q = vec2(cos(swirl), sin(swirl)) * (r_eff * 5.2 + 0.65);
+    float n1 = noise2d(q + vec2(u_time * 0.22, -u_time * 0.18)) * 0.65 + noise2d(q * 2.0 - vec2(u_time * 0.30, u_time * 0.20)) * 0.35;
+    float core_glow = exp(-r_eff * r_eff * 42.0) * (0.85 + 0.32 * sin(u_time * 2.2));
+    float inner_band = smoothstep(0.25, 0.02, r_eff) * pow(clamp(n1 * 1.2, 0.0, 1.0), 1.5);
+    float arc_wave = exp(-pow((r_eff - 0.130 - 0.028 * sin(angle * 2.0 + u_time)), 2.0) * 240.0) * smoothstep(0.1, 0.9, sin(angle + 0.8));
+    vec3 cyan_part = u_core_col * (core_glow * 1.35 + inner_band * 0.95 + arc_wave * 0.72);
+    float sphere_mask = smoothstep(0.24, 0.13, r_eff); float rim_ring = exp(-pow((r_eff - 0.198), 2.0) * 420.0) * (0.65 + 0.45 * n1);
+    float outer_bloom = exp(-r_eff * r_eff * 14.0) * (0.42 + 0.25 * u_energy);
+    vec3 violet_part = u_outer_col * (rim_ring * 1.25 + outer_bloom * 0.60 * sphere_mask);
+    gl_FragColor = vec4(clamp(vec3(0.012, 0.014, 0.032) + cyan_part + violet_part, 0.0, 1.0), 1.0);
+}
+"""
+
+
+class PlasmaOrb(Widget):
+    """Compact cyan/violet GLSL Orb driven by ``AnimationController``."""
+
+    FRAME_INTERVAL = 1.0 / 30.0
+    MAX_DELTA = 0.05
+    TRANSITION_SPEED = 4.5
+    TEST_STATES = ("idle", "listening", "thinking", "speaking")
+    STATE_PROFILES = {
+        "idle": {"mode": 0.0, "core": (0.20, 0.82, 1.00), "outer": (0.72, 0.22, 1.00), "energy": 0.25},
+        "listening": {"mode": 1.0, "core": (0.12, 0.95, 0.88), "outer": (0.62, 0.30, 1.00), "energy": 0.58},
+        "thinking": {"mode": 2.0, "core": (0.45, 0.58, 1.00), "outer": (0.85, 0.20, 0.95), "energy": 0.78},
+        "speaking": {"mode": 3.0, "core": (0.30, 0.88, 1.00), "outer": (0.78, 0.26, 1.00), "energy": 0.96},
+        "processing": {"mode": 2.0, "core": (0.38, 0.56, 1.00), "outer": (0.90, 0.24, 0.94), "energy": 0.88},
+        "error": {"mode": 3.0, "core": (1.00, 0.18, 0.30), "outer": (1.00, 0.12, 0.58), "energy": 0.72},
+    }
+
+    def __init__(self, auto_cycle_sec=None, **kwargs):
+        super().__init__(**kwargs)
+        self.time = 0.0; self.state = "idle"; self._disposed = False; self._running = True
+        self._clock_event = None; self._auto_cycle_event = None; self._test_state_index = 0
+        self._shader_ok = False; self._shader_ctx = None
+        profile = self.STATE_PROFILES[self.state]
+        self._current_core = list(profile["core"]); self._current_outer = list(profile["outer"])
+        self._current_energy = profile["energy"]; self._current_mode = profile["mode"]; self._target_profile = profile
+        self._build_canvas(); self.bind(pos=self.update_rect, size=self.update_rect); self.update_rect()
+        if auto_cycle_sec is not None and float(auto_cycle_sec) > 0.0:
+            self._auto_cycle_event = Clock.schedule_interval(self._advance_test_state, float(auto_cycle_sec))
+
+    def _build_canvas(self):
+        try:
+            self.canvas = RenderContext(use_parent_projection=True, use_parent_modelview=True)
+            self.canvas.shader.fs = FRAGMENT_SHADER_V2
+            if not getattr(self.canvas.shader, "success", True): raise RuntimeError("Orb shader did not compile")
+            self._shader_ctx = self.canvas; self._shader_ok = True
+            with self.canvas: self.rect = Rectangle(pos=self.pos, size=self.size)
+        except Exception:
+            logging.getLogger(__name__).exception("Orb shader unavailable; using static fallback")
+            self._shader_ok = False; self._shader_ctx = None
+            try:
+                self.canvas.clear()
+                with self.canvas:
+                    Color(0.012, 0.014, 0.032, 1.0)
+                    self.rect = Rectangle(pos=self.pos, size=self.size)
+            except Exception: logging.getLogger(__name__).exception("Orb fallback initialization failed")
+
+    def update_rect(self, *_args):
+        if self._disposed or not hasattr(self, "rect"): return
+        self.rect.pos = self.pos; self.rect.size = self.size
+        if self._shader_ok and self._shader_ctx is not None:
+            self._shader_ctx["u_resolution"] = (max(float(self.width), 1.0), max(float(self.height), 1.0))
+
+    def _schedule_animation(self):
+        if self._disposed or not self._running or self.parent is None: return False
+        if self._clock_event is None: self._clock_event = Clock.schedule_interval(self.update_shader, self.FRAME_INTERVAL)
+        return True
+
+    def _cancel_animation(self):
+        event, self._clock_event = self._clock_event, None
+        if event is not None: event.cancel()
+
+    def update_shader(self, dt):
+        if self._disposed or not self._running or self.parent is None:
+            self._clock_event = None; return False
+        dt = max(0.0, min(float(dt), self.MAX_DELTA)); amount = 1.0 - exp(-self.TRANSITION_SPEED * dt); target = self._target_profile
+        for index in range(3):
+            self._current_core[index] += (target["core"][index] - self._current_core[index]) * amount
+            self._current_outer[index] += (target["outer"][index] - self._current_outer[index]) * amount
+        self._current_energy += (target["energy"] - self._current_energy) * amount; self._current_mode = target["mode"]; self.time += dt
+        if self._shader_ok and self._shader_ctx is not None:
+            try:
+                self._shader_ctx["u_resolution"] = (max(float(self.width), 1.0), max(float(self.height), 1.0))
+                self._shader_ctx["u_time"] = self.time; self._shader_ctx["u_core_col"] = tuple(self._current_core)
+                self._shader_ctx["u_outer_col"] = tuple(self._current_outer); self._shader_ctx["u_energy"] = self._current_energy; self._shader_ctx["u_state_mode"] = self._current_mode
+            except Exception:
+                logging.getLogger(__name__).exception("Orb shader update failed")
+                self._shader_ok = False
+        return True
+
+    def set_state(self, state_name):
+        if self._disposed or not isinstance(state_name, str): return False
+        profile = self.STATE_PROFILES.get(state_name.strip().lower())
+        if profile is None: return False
+        self.state = state_name.strip().lower(); self._target_profile = profile; return True
+
+    def _advance_test_state(self, _dt):
+        self._test_state_index = (self._test_state_index + 1) % len(self.TEST_STATES)
+        self.set_state(self.TEST_STATES[self._test_state_index])
+
+    def stop_animation(self):
+        if not self._disposed: self._running = False; self._cancel_animation()
+
+    def start_animation(self):
+        if self._disposed: return False
+        self._running = True; return self._schedule_animation()
+
+    def on_parent(self, _widget, parent):
+        if self._disposed or parent is None: self._cancel_animation()
+        elif self._running: self._schedule_animation()
+
+    def dispose(self):
+        if self._disposed: return
+        self._disposed = True; self._running = False; self._cancel_animation()
+        if self._auto_cycle_event is not None: self._auto_cycle_event.cancel(); self._auto_cycle_event = None
+
+
 AnimatedOrb = PlasmaOrb

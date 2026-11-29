@@ -44,7 +44,7 @@ log = logging.getLogger(__name__)
 # Feature flag — flip to False to disable the simulator for production.
 # ---------------------------------------------------------------------------
 
-ENABLE_STATE_SIMULATOR = True
+ENABLE_STATE_SIMULATOR = False
 
 
 # ---------------------------------------------------------------------------
