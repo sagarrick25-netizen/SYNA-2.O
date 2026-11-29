@@ -1083,6 +1083,7 @@ class SettingsScreen(FloatLayout):
             page = page_class(
                 diagnostics_manager=self.diagnostics_manager,
                 on_back=self.go_back,
+                localization_manager=self.localization_manager,
             )
 
         title = (

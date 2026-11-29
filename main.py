@@ -170,6 +170,7 @@ from core.state_simulator import (
     ENABLE_STATE_SIMULATOR,
 )
 from core.network_monitor import NetworkMonitor
+from core.diagnostics_manager import DiagnosticsManager
 
 from ui.background import AnimatedBackground
 from ui.particles import ParticleSystem
@@ -304,11 +305,16 @@ class SynaRoot(FloatLayout):
             localization_manager=self.localization_manager,
         )
 
-        # 8d. One reusable full-screen Settings overlay.
+        # 8d. Runtime diagnostics manager.
+        self.diagnostics_manager = DiagnosticsManager(
+            startup_diagnostics=startup_diagnostics,
+        )
+
+        # 8e. One reusable full-screen Settings overlay.
         # It is added after Chat, so it appears above Chat when visible.
         self.settings_screen = SettingsScreen(
             settings_manager=self.settings_manager,
-            diagnostics_manager=None,
+            diagnostics_manager=self.diagnostics_manager,
             localization_manager=self.localization_manager,
             on_close=self._on_settings_closed,
             on_saved=self._on_settings_saved,
@@ -587,6 +593,22 @@ class SynaRoot(FloatLayout):
             except Exception:
                 log.exception(
                     "SettingsScreen.dispose failed"
+                )
+
+        # 1a-2. Diagnostics manager.
+        diagnostics_manager = getattr(
+            self,
+            "diagnostics_manager",
+            None,
+        )
+
+        if diagnostics_manager is not None:
+            try:
+                diagnostics_manager.dispose()
+
+            except Exception:
+                log.exception(
+                    "DiagnosticsManager.dispose failed"
                 )
 
         # 1b. Network monitor must stop before SynaBrand.

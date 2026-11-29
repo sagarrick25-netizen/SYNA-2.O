@@ -135,6 +135,42 @@ TRANSLATIONS = {
         "Bengali": 'সমস্যা নির্ণয়ের ব্যবস্থা এখনও যুক্ত করা হয়নি।',
         "Tamil": 'பிழை கண்டறியும் வசதி இன்னும் இணைக்கப்படவில்லை.',
     },
+    "diagnostics.health.healthy": {
+        "English": "HEALTHY",
+        "Hindi": "स्वस्थ",
+        "Bengali": 'স্বাভাবিক',
+        "Tamil": 'இயல்பான நிலை',
+    },
+    "diagnostics.health.critical": {
+        "English": "CRITICAL",
+        "Hindi": "गंभीर समस्या",
+        "Bengali": 'সংকটজনক',
+        "Tamil": 'முக்கிய பிழை',
+    },
+    "diagnostics.health.issues": {
+        "English": "ISSUES DETECTED",
+        "Hindi": "त्रुटियाँ पाई गईं",
+        "Bengali": 'ত্রুটি শনাক্ত হয়েছে',
+        "Tamil": 'பிழைகள் கண்டறியப்பட்டன',
+    },
+    "diagnostics.health.warnings": {
+        "English": "WARNINGS",
+        "Hindi": "चेतावनियाँ",
+        "Bengali": 'সতর্কবার্তা',
+        "Tamil": 'எச்சரிக்கைகள்',
+    },
+    "diagnostics.no_errors": {
+        "English": "NO RUNTIME ERRORS",
+        "Hindi": "कोई रनटाइम त्रुटि नहीं",
+        "Bengali": 'কোনো সমস্যা পাওয়া যায়নি',
+        "Tamil": 'இயக்க நேரப் பிழைகள் இல்லை',
+    },
+    "diagnostics.no_errors_desc": {
+        "English": "SYNA 2.0 is operating normally. No uncaught exceptions or runtime warnings have been captured.",
+        "Hindi": "SYNA 2.0 सामान्य रूप से काम कर रहा है। कोई अनसुलझी त्रुटि या चेतावनी दर्ज नहीं हुई है।",
+        "Bengali": 'সাইনা ২.০ স্বাভাবিকভাবে কাজ করছে। কোনো ত্রুটি বা সতর্কতা পাওয়া যায়নি।',
+        "Tamil": 'சைனா இயல்பாக இயங்குகிறது. பிழைகள் எதுவும் கண்டறியப்படவில்லை.',
+    },
     "settings.memory": {
         "English": "Memory",
         "Hindi": "मेमोरी",
