@@ -938,6 +938,9 @@ class SettingsScreen(FloatLayout):
         if key == "diagnostics":
             return self._open_diagnostics_page()
 
+        if key == "about":
+            return self._open_about_page()
+
         titles = {item[0]: item[2] for item in _MENU_ITEMS}
         title_key = _MENU_TRANSLATION_KEYS.get(key, ("settings.title", ""))[0]
         title = (
@@ -956,6 +959,64 @@ class SettingsScreen(FloatLayout):
         )
 
         self._show_page(page, title, title_key=title_key)
+
+        return True
+
+    # ---------------------------------------------------------
+    # ABOUT
+    # ---------------------------------------------------------
+
+    def _open_about_page(self):
+
+        try:
+            module = importlib.import_module(
+                "ui.settings.about"
+            )
+
+            page_class = getattr(
+                module,
+                "AboutPage",
+            )
+
+        except ModuleNotFoundError as exc:
+
+            if exc.name != "ui.settings.about":
+                raise
+
+            log.info(
+                "About page has not been added yet."
+            )
+
+            page_class = None
+
+        except AttributeError:
+            page_class = None
+
+        if page_class is None:
+
+            page = _InfoPage(
+                "About",
+                "The About page module is not available yet.",
+                self.go_back,
+                localization_manager=self.localization_manager,
+                title_key="settings.about",
+                subtitle_key="settings.placeholder.description",
+            )
+
+        else:
+
+            page = page_class(
+                diagnostics_manager=self.diagnostics_manager,
+                on_back=self.go_back,
+                localization_manager=self.localization_manager,
+            )
+
+        title = (
+            self.localization_manager.get("settings.about")
+            if self.localization_manager is not None
+            else "About"
+        )
+        self._show_page(page, title, title_key="settings.about")
 
         return True
 
