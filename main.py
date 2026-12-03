@@ -1,4 +1,3 @@
-
 """main.py — SYNA 2.0 application entry point.
 
 Wires together every existing module into a single working Kivy app.
@@ -10,7 +9,7 @@ Compatible with Python 3.13 + Kivy 2.3.1 and KivyMD 2.0.1.dev0
 from __future__ import annotations
 
 # ===========================================================================
-# ---- SHIELD: Bypass KivyMD 2.0.1.dev0's materialshapes → cairo chain ----
+# ---- SHIELD: Bypass KivyMD 2.0.1.dev0's materialshapes -> cairo chain ----
 # ===========================================================================
 
 import sys
@@ -94,7 +93,6 @@ if "materialshapes" not in sys.modules:
 # Log file: /storage/emulated/0/SYNA_crash.log
 # ===========================================================================
 
-import traceback
 from datetime import datetime
 
 
@@ -175,7 +173,6 @@ from core.diagnostics_manager import DiagnosticsManager
 from ui.background import AnimatedBackground
 from ui.particles import ParticleSystem
 from ui.orb import PlasmaOrb
-from ui.orb_ring import OrbRing
 
 from ui.buttons.dock import Dock
 from ui.buttons.more_settings_button import MoreSettingsButton
@@ -200,11 +197,7 @@ log = logging.getLogger(__name__)
 # ===========================================================================
 
 class SynaRoot(FloatLayout):
-    """The one and only full-screen root of SYNA 2.0.
-
-    SynaRoot owns the existing Home UI, Chat adapter, Settings manager
-    and reusable Settings overlay. No second application root is created.
-    """
+    """The one and only full-screen root of SYNA 2.0."""
 
     def __init__(self, **kwargs):
 
@@ -231,7 +224,6 @@ class SynaRoot(FloatLayout):
         self.state_manager = StateManager()
 
         # 1b. Persistent user preferences.
-        # SettingsManager resolves App.user_data_dir.
         self.settings_manager = SettingsManager()
 
         # One shared Localizer reads System Language from SettingsManager.
@@ -245,27 +237,17 @@ class SynaRoot(FloatLayout):
         self.particles = ParticleSystem(count=45)
         self.add_widget(self.particles)
 
-        # 4. Central Plasma Orb.
+        # 4. Central Plasma Orb positioned in the main content area.
         self.orb = PlasmaOrb(
             size_hint=(None, None),
             pos_hint={
                 "center_x": 0.5,
-                "center_y": 0.5,
+                "center_y": 0.52,
             },
         )
         self.add_widget(self.orb)
 
-        # 5. Orbital rings.
-        self.rings = OrbRing(
-            size_hint=(None, None),
-            pos_hint={
-                "center_x": 0.5,
-                "center_y": 0.5,
-            },
-        )
-        self.add_widget(self.rings)
-
-        # 6. Existing bottom Dock.
+        # 5. Existing bottom Dock.
         self.dock = Dock(
             on_chat=self._on_dock_chat,
             on_voice=self._on_dock_voice,
@@ -276,18 +258,18 @@ class SynaRoot(FloatLayout):
 
         self.add_widget(self.dock)
 
-        # 7. Existing top-right More Settings control.
+        # 6. Existing top-right More Settings control.
         self.more_settings_btn = MoreSettingsButton(
             on_more_settings=self._on_more_settings,
         )
 
         self.add_widget(self.more_settings_btn)
 
-        # 8. Existing Syna branding.
+        # 7. Existing Syna branding.
         self.syna_brand = SynaBrand()
         self.add_widget(self.syna_brand)
 
-        # 8b. Existing network monitor.
+        # 7b. Existing network monitor.
         self.network_monitor = NetworkMonitor(
             on_status_change=self.syna_brand.set_network_status,
         )
@@ -298,20 +280,19 @@ class SynaRoot(FloatLayout):
                 "network dot will remain in the unknown state"
             )
 
-        # 8c. Existing HomeScreen adapter.
+        # 7c. Existing HomeScreen adapter.
         # It independently owns the ChatController.
         self.home_screen = HomeScreen(
             self,
             localization_manager=self.localization_manager,
         )
 
-        # 8d. Runtime diagnostics manager.
+        # 7d. Runtime diagnostics manager.
         self.diagnostics_manager = DiagnosticsManager(
             startup_diagnostics=startup_diagnostics,
         )
 
-        # 8e. One reusable full-screen Settings overlay.
-        # It is added after Chat, so it appears above Chat when visible.
+        # 7e. One reusable full-screen Settings overlay.
         self.settings_screen = SettingsScreen(
             settings_manager=self.settings_manager,
             diagnostics_manager=self.diagnostics_manager,
@@ -320,25 +301,22 @@ class SynaRoot(FloatLayout):
             on_saved=self._on_settings_saved,
         )
 
-
         log.info(
             "Settings system initialized (screen=%s, storage=%s)",
             type(self.settings_screen).__name__,
             self.settings_manager.file_path,
         )
 
-        # Existing crash log also records successful Settings initialization.
         _write_diagnostic(
             "Settings system initialized: "
             f"screen={type(self.settings_screen).__name__}; "
             f"storage={self.settings_manager.file_path}"
         )
 
-        # 9. Existing animation controller.
+        # 8. Existing animation controller.
         self.controller = AnimationController(
             state_manager=self.state_manager,
             orb=self.orb,
-            orb_ring=self.rings,
             particles=self.particles,
         )
 
@@ -348,7 +326,7 @@ class SynaRoot(FloatLayout):
                 "visuals will not follow operational state changes"
             )
 
-        # 10. Optional development state simulator.
+        # 9. Optional development state simulator.
         self.state_simulator = None
 
         if ENABLE_STATE_SIMULATOR:
@@ -368,11 +346,8 @@ class SynaRoot(FloatLayout):
     # ------------------------------------------------------------------
 
     def _on_more_settings(self) -> None:
-        """Existing top-right More Settings action remains separate."""
-
         if self._disposed:
             return
-
         log.info(
             "More Settings selected — separate menu is not implemented."
         )
@@ -382,8 +357,6 @@ class SynaRoot(FloatLayout):
     # ------------------------------------------------------------------
 
     def open_settings(self) -> bool:
-        """Open the existing reusable full-screen Settings overlay."""
-
         if self._disposed or self._live_ui_active:
             return False
 
@@ -394,13 +367,10 @@ class SynaRoot(FloatLayout):
         )
 
         if screen is None:
-            log.error(
-                "Settings screen is not initialized."
-            )
+            log.error("Settings screen is not initialized.")
             return False
 
         try:
-            # Normally already attached. Guard against duplicate ownership.
             if screen.parent is not self:
                 self.add_widget(screen)
 
@@ -414,9 +384,7 @@ class SynaRoot(FloatLayout):
             return opened
 
         except Exception:
-            log.exception(
-                "Could not open Settings screen."
-            )
+            log.exception("Could not open Settings screen.")
             return False
 
     def _on_settings_closed(self) -> None:
@@ -424,40 +392,26 @@ class SynaRoot(FloatLayout):
             self.remove_widget(self.settings_screen)
 
         if not self._disposed:
-            log.info(
-                "Settings screen closed; instance retained for reuse."
-            )
+            log.info("Settings screen closed; instance retained for reuse.")
 
     def _on_settings_saved(self) -> None:
-
         if not self._disposed:
-            # Apply a newly saved System Language to subscribed UI labels.
-            # Chat/Voice response preferences remain independent values.
             self.localization_manager.refresh()
-            log.info(
-                "Settings preferences saved."
-            )
+            log.info("Settings preferences saved.")
 
     # ------------------------------------------------------------------
     # DOCK CALLBACKS
     # ------------------------------------------------------------------
 
     def _on_dock_chat(self) -> None:
-
         if self._disposed or self._live_ui_active:
             return
 
-        home = getattr(
-            self,
-            "home_screen",
-            None,
-        )
-
+        home = getattr(self, "home_screen", None)
         if home is not None:
             home.open_chat()
 
     def _on_dock_voice(self) -> None:
-
         if self._disposed or self._live_ui_active:
             return
 
@@ -466,47 +420,30 @@ class SynaRoot(FloatLayout):
         )
 
     def _on_dock_live(self) -> None:
-
         if self._disposed:
             return
 
         self._live_ui_active = not self._live_ui_active
-
-        self.dock.set_live_active(
-            self._live_ui_active
-        )
+        self.dock.set_live_active(self._live_ui_active)
 
         if self._live_ui_active:
-
-            # Preserve existing Live behavior: close Chat when Live activates.
-            home = getattr(
-                self,
-                "home_screen",
-                None,
-            )
-
+            home = getattr(self, "home_screen", None)
             if home is not None:
                 try:
                     home.close_chat()
-
                 except Exception:
-                    log.exception(
-                        "home_screen.close_chat failed"
-                    )
+                    log.exception("home_screen.close_chat failed")
 
             log.info(
                 "Dock UI: Live mode activated; Chat, Voice, History and "
                 "Settings are disabled. Live backend is not connected."
             )
-
         else:
-
             log.info(
                 "Dock UI: Live mode deactivated; all Dock buttons are enabled."
             )
 
     def _on_dock_history(self) -> None:
-
         if self._disposed or self._live_ui_active:
             return
 
@@ -515,10 +452,8 @@ class SynaRoot(FloatLayout):
         )
 
     def _on_dock_settings(self) -> None:
-
         if self._disposed or self._live_ui_active:
             return
-
         self.open_settings()
 
     # ------------------------------------------------------------------
@@ -526,31 +461,21 @@ class SynaRoot(FloatLayout):
     # ------------------------------------------------------------------
 
     def _apply_sizes(self, *_args) -> None:
-
         if self._disposed:
             return
 
         width, height = Window.size
-
-        base = min(
-            width,
-            height,
-        )
+        base = min(width, height)
 
         if base < 1:
             return
 
-        orb_size = base * 0.55
-        ring_size = orb_size * 1.30
+        # Slightly larger centered orb while staying clear of top branding and bottom Dock
+        orb_size = min(base * 0.62, max(120.0, height * 0.42))
 
         self.orb.size = (
             orb_size,
             orb_size,
-        )
-
-        self.rings.size = (
-            ring_size,
-            ring_size,
         )
 
     def _on_window_resize(self, *_args) -> None:
@@ -570,128 +495,67 @@ class SynaRoot(FloatLayout):
 
         # 1. Stop root Window binding.
         try:
-            Window.unbind(
-                size=self._on_window_resize
-            )
-
+            Window.unbind(size=self._on_window_resize)
         except Exception:
-            log.exception(
-                "Window.unbind failed"
-            )
+            log.exception("Window.unbind failed")
 
         # 1a. Settings overlay.
-        settings_screen = getattr(
-            self,
-            "settings_screen",
-            None,
-        )
-
+        settings_screen = getattr(self, "settings_screen", None)
         if settings_screen is not None:
             try:
                 settings_screen.dispose()
-
             except Exception:
-                log.exception(
-                    "SettingsScreen.dispose failed"
-                )
+                log.exception("SettingsScreen.dispose failed")
 
         # 1a-2. Diagnostics manager.
-        diagnostics_manager = getattr(
-            self,
-            "diagnostics_manager",
-            None,
-        )
-
+        diagnostics_manager = getattr(self, "diagnostics_manager", None)
         if diagnostics_manager is not None:
             try:
                 diagnostics_manager.dispose()
-
             except Exception:
-                log.exception(
-                    "DiagnosticsManager.dispose failed"
-                )
+                log.exception("DiagnosticsManager.dispose failed")
 
         # 1b. Network monitor must stop before SynaBrand.
-        network_monitor = getattr(
-            self,
-            "network_monitor",
-            None,
-        )
-
+        network_monitor = getattr(self, "network_monitor", None)
         if network_monitor is not None:
             try:
                 network_monitor.dispose()
-
             except Exception:
-                log.exception(
-                    "NetworkMonitor.dispose failed"
-                )
+                log.exception("NetworkMonitor.dispose failed")
 
         # 1c. More Settings button.
-        more_settings = getattr(
-            self,
-            "more_settings_btn",
-            None,
-        )
-
+        more_settings = getattr(self, "more_settings_btn", None)
         if more_settings is not None:
             try:
                 more_settings.dispose()
-
             except Exception:
-                log.exception(
-                    "MoreSettingsButton.dispose failed"
-                )
+                log.exception("MoreSettingsButton.dispose failed")
 
         # 1d. SynaBrand.
-        brand = getattr(
-            self,
-            "syna_brand",
-            None,
-        )
-
+        brand = getattr(self, "syna_brand", None)
         if brand is not None:
             try:
                 brand.dispose()
-
             except Exception:
-                log.exception(
-                    "SynaBrand.dispose failed"
-                )
+                log.exception("SynaBrand.dispose failed")
 
         # 1e. Dock.
-        dock = getattr(
-            self,
-            "dock",
-            None,
-        )
-
+        dock = getattr(self, "dock", None)
         if dock is not None:
             try:
                 self._live_ui_active = False
                 dock.set_live_active(False)
                 dock.dispose()
-
             except Exception:
-                log.exception(
-                    "Dock.dispose failed"
-                )
+                log.exception("Dock.dispose failed")
 
         # 1f. HomeScreen owns the ChatController.
-        home = getattr(
-            self,
-            "home_screen",
-            None,
-        )
-
+        home = getattr(self, "home_screen", None)
         if home is not None:
             try:
                 home.dispose()
-
             except Exception:
-                log.exception(
-                    "HomeScreen.dispose failed"
-                )
+                log.exception("HomeScreen.dispose failed")
 
         # Subscribers are now disposed; release the shared Localizer last.
         localization_manager = getattr(self, "localization_manager", None)
@@ -702,119 +566,55 @@ class SynaRoot(FloatLayout):
                 log.exception("LocalizationManager.dispose failed")
 
         # 2. Development simulator.
-        simulator = getattr(
-            self,
-            "state_simulator",
-            None,
-        )
-
+        simulator = getattr(self, "state_simulator", None)
         if simulator is not None:
             try:
                 simulator.dispose()
-
             except Exception:
-                log.exception(
-                    "StateSimulator.dispose failed"
-                )
+                log.exception("StateSimulator.dispose failed")
 
         # 3. Animation controller.
-        controller = getattr(
-            self,
-            "controller",
-            None,
-        )
-
+        controller = getattr(self, "controller", None)
         if controller is not None:
             try:
                 controller.dispose()
-
             except Exception:
-                log.exception(
-                    "AnimationController.dispose failed"
-                )
+                log.exception("AnimationController.dispose failed")
 
         # 4. Existing visual widgets.
-        for name in (
-            "rings",
-            "orb",
-            "particles",
-        ):
-
-            component = getattr(
-                self,
-                name,
-                None,
-            )
-
+        for name in ("orb", "particles"):
+            component = getattr(self, name, None)
             if component is None:
                 continue
 
-            disposer = getattr(
-                component,
-                "dispose",
-                None,
-            )
-
+            disposer = getattr(component, "dispose", None)
             if callable(disposer):
                 try:
                     disposer()
-
                 except Exception:
-                    log.exception(
-                        "%s.dispose failed",
-                        name,
-                    )
-
+                    log.exception("%s.dispose failed", name)
             else:
-                log.debug(
-                    "%s has no dispose(); skipping",
-                    name,
-                )
+                log.debug("%s has no dispose(); skipping", name)
 
         # 5. Animated background.
-        background = getattr(
-            self,
-            "background",
-            None,
-        )
-
+        background = getattr(self, "background", None)
         if background is not None:
-
-            stopper = getattr(
-                background,
-                "stop_animation",
-                None,
-            )
-
+            stopper = getattr(background, "stop_animation", None)
             if callable(stopper):
                 try:
                     stopper()
-
                 except Exception:
-                    log.exception(
-                        "background.stop_animation failed"
-                    )
-
+                    log.exception("background.stop_animation failed")
             else:
-                log.debug(
-                    "background has no stop_animation(); skipping"
-                )
+                log.debug("background has no stop_animation(); skipping")
 
         # 6. StateManager last.
-        state_manager = getattr(
-            self,
-            "state_manager",
-            None,
-        )
-
+        state_manager = getattr(self, "state_manager", None)
         if state_manager is not None:
             try:
                 state_manager.dispose()
-
             except Exception:
-                log.exception(
-                    "StateManager.dispose failed"
-                )
+                log.exception("StateManager.dispose failed")
 
 
 # ===========================================================================
@@ -825,25 +625,15 @@ class SynaApp(MDApp):
     """SYNA 2.0 Kivy application wrapper."""
 
     def build(self):
-
         self.title = "SYNA 2.0"
-
         self.theme_cls.theme_style = "Dark"
         self.theme_cls.primary_palette = "Cyan"
 
-        Window.clearcolor = (
-            0.02,
-            0.03,
-            0.09,
-            1.0,
-        )
-
+        Window.clearcolor = (0.02, 0.03, 0.09, 1.0)
         return SynaRoot()
 
     def on_stop(self):
-
         root = self.root
-
         if root is not None and hasattr(root, "dispose"):
             root.dispose()
 
@@ -856,10 +646,7 @@ class SynaApp(MDApp):
 # ===========================================================================
 
 if __name__ == "__main__":
-
-    _write_diagnostic(
-        "Imports completed; launching SynaApp().run()"
-    )
+    _write_diagnostic("Imports completed; launching SynaApp().run()")
 
     if startup_diagnostics is not None:
         startup_diagnostics.checkpoint(
@@ -867,41 +654,20 @@ if __name__ == "__main__":
         )
 
     try:
-
         app = SynaApp()
-
         _write_diagnostic(
             "SynaApp object created; entering Kivy event loop"
         )
-
         app.run()
-
-        _write_diagnostic(
-            "Kivy event loop exited normally"
-        )
+        _write_diagnostic("Kivy event loop exited normally")
 
     except BaseException:
-
         try:
-            with open(
-                ERROR_LOG,
-                "a",
-                encoding="utf-8",
-            ) as _file:
-
-                _file.write(
-                    "\n========== SYNA APP CRASH ==========\n"
-                )
-
+            with open(ERROR_LOG, "a", encoding="utf-8") as _file:
+                _file.write("\n========== SYNA APP CRASH ==========\n")
                 traceback.print_exc(file=_file)
-
-                _file.write(
-                    "========== END APP CRASH ==========\n"
-                )
-
+                _file.write("========== END APP CRASH ==========\n")
                 _file.flush()
-
         except Exception:
             pass
-
         raise
