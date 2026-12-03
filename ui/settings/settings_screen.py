@@ -1,4 +1,3 @@
-
 """SYNA 2.0 modular Settings overlay.
 
 This screen is owned by the existing SynaRoot. It does not create an MDApp,
@@ -962,6 +961,10 @@ class SettingsScreen(FloatLayout):
 
         return True
 
+    def _set_header_title_text(self, title: str) -> None:
+        if not self._disposed:
+            self._header_title.text = str(title).upper()
+
     # ---------------------------------------------------------
     # ABOUT
     # ---------------------------------------------------------
@@ -1005,11 +1008,19 @@ class SettingsScreen(FloatLayout):
 
         else:
 
-            page = page_class(
-                diagnostics_manager=self.diagnostics_manager,
-                on_back=self.go_back,
-                localization_manager=self.localization_manager,
-            )
+            try:
+                page = page_class(
+                    diagnostics_manager=self.diagnostics_manager,
+                    on_back=self.go_back,
+                    localization_manager=self.localization_manager,
+                    on_title_change=self._set_header_title_text,
+                )
+            except TypeError:
+                page = page_class(
+                    diagnostics_manager=self.diagnostics_manager,
+                    on_back=self.go_back,
+                    localization_manager=self.localization_manager,
+                )
 
         title = (
             self.localization_manager.get("settings.about")
@@ -1231,6 +1242,9 @@ class SettingsScreen(FloatLayout):
     def go_back(self, *_args):
 
         if self._current_page != "menu":
+            back_handler = getattr(self._active_page, "handle_back", None)
+            if callable(back_handler) and back_handler():
+                return True
             self._show_menu()
             return True
 
