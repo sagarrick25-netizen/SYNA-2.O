@@ -1,438 +1,878 @@
 """SYNA 2.0 About page for the existing SettingsScreen overlay.
 
-The page is deliberately self-contained: it renders only facts supported by
-the supplied project, has no network or reporting backend, and follows the
-SettingsScreen page lifecycle through ``dispose()``.
+Features:
+- Centered SYNA hero with shader aura + circular "S" emblem
+  (or optional PNG asset when present)
+- KivyMD MDIcon icons for all rows and chevrons
+- Smooth vertical scrolling with DampedScrollEffect
+- In-page detail sub-pages that integrate with SettingsScreen's back button
 """
 
 from __future__ import annotations
 
-import re
+import logging
+import os
 from typing import Callable
 
-from kivy.graphics import Color, Line, RoundedRectangle
+from kivy.animation import Animation
+from kivy.clock import Clock
+from kivy.effects.dampedscroll import DampedScrollEffect
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RenderContext, RoundedRectangle
 from kivy.metrics import dp, sp
+from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.checkbox import CheckBox
+from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.image import Image
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
-from kivy.uix.spinner import Spinner
-from kivy.uix.textinput import TextInput
+from kivy.uix.widget import Widget
+
+from kivymd.uix.label import MDIcon
 
 __all__ = ("AboutPage",)
 
+log = logging.getLogger(__name__)
+
+
+# -------------------------------------------------------------------------
+# DESIGN TOKENS
+# -------------------------------------------------------------------------
 
 _BG = (0.008, 0.012, 0.022, 1.0)
-_CARD = (0.018, 0.032, 0.052, 0.94)
-_BORDER = (0.12, 0.22, 0.32, 0.52)
-_TEXT = (0.91, 0.96, 1.00, 1.0)
-_MUTED = (0.57, 0.68, 0.79, 1.0)
-_CYAN = (0.20, 0.84, 1.00, 1.0)
-_CYAN_DIM = (0.06, 0.25, 0.36, 0.60)
+_ROW_PRESS = (0.04, 0.14, 0.21, 0.45)
+_DIVIDER = (0.14, 0.23, 0.32, 0.34)
+_PILL_BG = (0.03, 0.14, 0.22, 0.85)
+_PILL_BORDER = (0.20, 0.84, 1.00, 0.36)
 
-_SECRET_PATTERNS = (
-    re.compile(r"(?i)\b(api[_-]?key|access[_-]?token|auth(?:orization)?|password|secret)\s*[:=]\s*(?:bearer\s+)?[^\s,;]+"),
-    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._\-]+"),
-    re.compile(r"\b(?:sk|pk|AIza)[A-Za-z0-9_\-]{12,}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+\b"),
+_TEXT = (0.93, 0.97, 1.00, 1.0)
+_MUTED = (0.55, 0.65, 0.75, 1.0)
+_CYAN = (0.20, 0.84, 1.00, 1.0)
+_CHEVRON = (0.50, 0.60, 0.70, 0.85)
+
+_OPTIONAL_LOGO_PATHS = (
+    os.path.join("assets", "images", "syna_logo.png"),
+    os.path.join("assets", "syna_logo.png"),
 )
 
 
-def _redact_secrets(value: object) -> str:
-    """Return diagnostic text without common credential formats."""
+# -------------------------------------------------------------------------
+# EXACT 8 APPROVED ROWS (KivyMD Material icon names)
+# -------------------------------------------------------------------------
 
-    text = str(value or "")
-    for pattern in _SECRET_PATTERNS:
-        text = pattern.sub("[REDACTED]", text)
-    return text
-
-
-class _SectionCard(BoxLayout):
-    """A lightweight bordered card used for About content."""
-
-    def __init__(self, title: str, **kwargs):
-        kwargs.setdefault("orientation", "vertical")
-        kwargs.setdefault("size_hint", (1, None))
-        kwargs.setdefault("padding", (dp(14), dp(13), dp(14), dp(14)))
-        kwargs.setdefault("spacing", dp(8))
-        super().__init__(**kwargs)
-
-        with self.canvas.before:
-            self._fill = Color(*_CARD)
-            self._background = RoundedRectangle(
-                pos=self.pos, size=self.size, radius=[dp(12)]
-            )
-            self._border_color = Color(*_BORDER)
-            self._border = Line(
-                rounded_rectangle=(self.x, self.y, self.width, self.height, dp(12)),
-                width=dp(1),
-            )
-
-        self.bind(pos=self._sync_canvas, size=self._sync_canvas)
-        self.add_widget(_label(title.upper(), _CYAN, 11, bold=True, height=dp(18)))
-
-    def _sync_canvas(self, *_args):
-        self._background.pos = self.pos
-        self._background.size = self.size
-        self._border.rounded_rectangle = (
-            self.x, self.y, self.width, self.height, dp(12)
-        )
-
-
-class _ActionButton(ButtonBehavior, BoxLayout):
-    """Small working action button used only for local draft copying."""
-
-    def __init__(self, text: str, callback: Callable[[], None], **kwargs):
-        kwargs.setdefault("size_hint", (1, None))
-        kwargs.setdefault("height", dp(40))
-        super().__init__(**kwargs)
-        self._callback = callback
-
-        with self.canvas.before:
-            self._fill = Color(*_CYAN_DIM)
-            self._background = RoundedRectangle(
-                pos=self.pos, size=self.size, radius=[dp(9)]
-            )
-            self._border_color = Color(*_CYAN[:3], 0.72)
-            self._border = Line(
-                rounded_rectangle=(self.x, self.y, self.width, self.height, dp(9)),
-                width=dp(1),
-            )
-
-        self._label = _label(text, _CYAN, 12, bold=True, height=None)
-        self._label.size_hint = (1, 1)
-        self.add_widget(self._label)
-        self.bind(pos=self._sync_canvas, size=self._sync_canvas)
-
-    def _sync_canvas(self, *_args):
-        self._background.pos = self.pos
-        self._background.size = self.size
-        self._border.rounded_rectangle = (
-            self.x, self.y, self.width, self.height, dp(9)
-        )
-
-    def on_release(self):
-        if self._callback is not None:
-            self._callback()
-
-    def dispose(self):
-        self._callback = None
+_ABOUT_ROWS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "app_version",
+        "information-outline",
+        "App Version",
+        "Version, build and release information",
+    ),
+    (
+        "whats_new",
+        "creation",  # Replaced 'auto-awesome' with valid KivyMD MDI icon
+        "What's New",
+        "Latest changes and improvements",
+    ),
+    (
+        "privacy_data",
+        "shield-check-outline",
+        "Privacy & Data",
+        "Privacy policy and data controls",
+    ),
+    (
+        "terms_policies",
+        "file-document-outline",
+        "Terms & Policies",
+        "Terms of use and legal information",
+    ),
+    (
+        "help_support",
+        "help-circle-outline",
+        "Help & Support",
+        "Help center and frequently asked questions",
+    ),
+    (
+        "report_problem",
+        "bug-outline",
+        "Report a Problem",
+        "Bug reports and technical feedback",
+    ),
+    (
+        "acknowledgements",
+        "heart-outline",
+        "Acknowledgements",
+        "Thanks and third-party contributions",
+    ),
+    (
+        "developer_credits",
+        "code-tags",
+        "Developer & Credits",
+        "Project story and development credits",
+    ),
+)
 
 
-def _label(
+# -------------------------------------------------------------------------
+# SUBTLE CYAN ORB / AURA FRAGMENT SHADER
+# -------------------------------------------------------------------------
+
+_SHADER_HEADER = """
+$HEADER$
+uniform float u_time;
+uniform vec2 u_resolution;
+"""
+
+_AURA_FS = _SHADER_HEADER + """
+void main(void) {
+    vec2 uv = (gl_FragCoord.xy - 0.5 * u_resolution.xy) / max(min(u_resolution.x, u_resolution.y), 1.0);
+    float dist = length(uv);
+    float angle = atan(uv.y, uv.x);
+
+    float pulse = 0.03 * sin(u_time * 1.8);
+    float ring = exp(-pow((dist - (0.36 + pulse)) * 18.0, 2.0));
+    float wave = 0.5 + 0.5 * sin(angle * 4.0 - u_time * 1.6 + dist * 10.0);
+    float core = smoothstep(0.45, 0.05, dist) * 0.16;
+
+    vec3 cyan = vec3(0.20, 0.84, 1.00);
+    float intensity = clamp(ring * (0.35 + 0.35 * wave) + core, 0.0, 0.65);
+
+    gl_FragColor = vec4(cyan * intensity, intensity * frag_color.a);
+}
+"""
+
+
+def _find_optional_logo() -> str | None:
+    """Return path to an optional PNG brand asset if present on disk."""
+    base_dir = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "..", "..")
+    )
+    for rel_path in _OPTIONAL_LOGO_PATHS:
+        candidate = os.path.join(base_dir, rel_path)
+        if os.path.isfile(candidate):
+            return candidate
+    return None
+
+
+def _make_label(
     text: str,
     color: tuple,
     font_size: float,
     *,
     bold: bool = False,
+    halign: str = "left",
     height: float | None = None,
 ) -> Label:
-    label = Label(
+    h = height if height is not None else dp(20)
+    lbl = Label(
         text=text,
         color=color,
         font_size=sp(font_size),
         bold=bold,
-        halign="left",
+        halign=halign,
         valign="middle",
-        size_hint=(1, None if height is not None else 1),
-        height=height or dp(20),
+        size_hint=(1, None),
+        height=h,
     )
-    label.bind(
-        size=lambda instance, *_: setattr(
-            instance, "text_size", (instance.width, None)
+    lbl.bind(
+        width=lambda inst, w: setattr(inst, "text_size", (w, inst.height))
+    )
+    return lbl
+
+
+# -------------------------------------------------------------------------
+# KIVYMD ICON HELPER
+# -------------------------------------------------------------------------
+
+def _make_md_icon(icon_name: str, color=_CYAN, size_sp: float = 20) -> MDIcon:
+    icon = MDIcon(
+        icon=icon_name,
+        theme_icon_color="Custom",
+        icon_color=color,
+        theme_font_size="Custom",
+        font_size=sp(size_sp),
+        size_hint=(None, None),
+        size=(dp(24), dp(24)),
+        halign="center",
+        valign="middle",
+    )
+    # Bind text_size to size so valign="middle" correctly centers the glyph
+    icon.bind(size=lambda inst, val: setattr(inst, "text_size", val))
+    return icon
+
+
+# -------------------------------------------------------------------------
+# BRAND LOGO WITH SHADER AURA
+# -------------------------------------------------------------------------
+
+class _BrandLogo(AnchorLayout):
+    """Centered SYNA emblem with a lightweight cyan shader aura."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("size_hint", (None, None))
+        kwargs.setdefault("size", (dp(92), dp(92)))
+        kwargs.setdefault("anchor_x", "center")
+        kwargs.setdefault("anchor_y", "center")
+        super().__init__(**kwargs)
+
+        self._time = 0.0
+        self._shader_enabled = False
+        self._tick_event = None
+
+        self._shader_ctx = RenderContext(
+            fs=_AURA_FS,
         )
-    )
-    return label
+        with self._shader_ctx:
+            Color(1, 1, 1, 1)
+            self._shader_rect = Rectangle(pos=self.pos, size=self.size)
+
+        with self.canvas:
+            Color(0.015, 0.045, 0.072, 0.55)
+            self._circle_fill = Ellipse(
+                pos=(self.x + dp(8), self.y + dp(8)),
+                size=(max(dp(1), self.width - dp(16)), max(dp(1), self.height - dp(16))),
+            )
+            Color(*_CYAN[:3], 0.78)
+            self._circle_ring = Line(
+                circle=(
+                    self.center_x,
+                    self.center_y,
+                    max(dp(1), min(self.width, self.height) * 0.5 - dp(8)),
+                ),
+                width=dp(1.2),
+            )
+
+        self.canvas.before.add(self._shader_ctx)
+        self._shader_enabled = True
+        self._sync_geometry()
+
+        self.bind(pos=self._sync_geometry, size=self._sync_geometry)
+
+        logo_path = _find_optional_logo()
+        if logo_path is not None:
+            self.add_widget(
+                Image(
+                    source=logo_path,
+                    size_hint=(None, None),
+                    size=(dp(54), dp(54)),
+                    fit_mode="contain",
+                )
+            )
+        else:
+            self.add_widget(
+                Label(
+                    text="S",
+                    color=_CYAN,
+                    font_size=sp(32),
+                    bold=True,
+                    halign="center",
+                    valign="middle",
+                    size_hint=(1, 1),
+                )
+            )
+
+        self.set_active(True)
+
+    def _sync_geometry(self, *_args):
+        w, h = self.size
+        if w <= 1 or h <= 1:
+            return
+
+        self._shader_rect.pos = self.pos
+        self._shader_rect.size = self.size
+
+        if self._shader_enabled:
+            self._shader_ctx["u_resolution"] = (float(w), float(h))
+            self._shader_ctx["u_time"] = float(self._time)
+
+        inset = dp(8)
+        inner_w = max(dp(1), w - inset * 2.0)
+        inner_h = max(dp(1), h - inset * 2.0)
+        self._circle_fill.pos = (self.x + inset, self.y + inset)
+        self._circle_fill.size = (inner_w, inner_h)
+        self._circle_ring.circle = (
+            self.center_x,
+            self.center_y,
+            min(inner_w, inner_h) * 0.5,
+        )
+
+    def _step_shader(self, dt: float):
+        if not self._shader_enabled:
+            return
+        self._time += min(dt, 0.05)
+        self._shader_ctx["u_time"] = float(self._time)
+
+    def set_active(self, active: bool) -> None:
+        if active and self._shader_enabled:
+            if self._tick_event is None:
+                self._tick_event = Clock.schedule_interval(self._step_shader, 1.0 / 30.0)
+        else:
+            if self._tick_event is not None:
+                self._tick_event.cancel()
+                self._tick_event = None
+
+    def dispose(self) -> None:
+        self.set_active(False)
+        self._shader_enabled = False
+        self.unbind(pos=self._sync_geometry, size=self._sync_geometry)
 
 
-class AboutPage(BoxLayout):
-    """Scrollable About page compatible with ``SettingsScreen``.
+# -------------------------------------------------------------------------
+# VERSION PILL BADGE
+# -------------------------------------------------------------------------
 
-    Contract:
-        AboutPage(diagnostics_manager=..., on_back=..., **kwargs)
-    """
+class _VersionPill(AnchorLayout):
+    """Compact rounded pill displaying 'Version 2.0'."""
+
+    def __init__(self, text: str = "Version 2.0", **kwargs):
+        kwargs.setdefault("size_hint", (None, None))
+        kwargs.setdefault("size", (dp(94), dp(24)))
+        kwargs.setdefault("anchor_x", "center")
+        kwargs.setdefault("anchor_y", "center")
+        super().__init__(**kwargs)
+
+        with self.canvas.before:
+            Color(*_PILL_BG)
+            self._bg = RoundedRectangle(
+                pos=self.pos, size=self.size, radius=[dp(12)]
+            )
+            Color(*_PILL_BORDER)
+            self._border = Line(
+                rounded_rectangle=(
+                    self.x, self.y, self.width, self.height, dp(12)
+                ),
+                width=dp(0.9),
+            )
+
+        self.bind(pos=self._sync_pill, size=self._sync_pill)
+
+        self.add_widget(
+            Label(
+                text=text,
+                color=_CYAN,
+                font_size=sp(11),
+                bold=False,
+                halign="center",
+                valign="middle",
+                size_hint=(1, 1),
+            )
+        )
+
+    def _sync_pill(self, *_args):
+        self._bg.pos = self.pos
+        self._bg.size = self.size
+        self._border.rounded_rectangle = (
+            self.x, self.y, self.width, self.height, dp(12)
+        )
+
+
+# -------------------------------------------------------------------------
+# SINGLE NAVIGATION ROW (KivyMD MDIcon)
+# -------------------------------------------------------------------------
+
+class _AboutListRow(ButtonBehavior, BoxLayout):
+    """Single clean row with KivyMD icon, title, subtitle, and chevron."""
+
+    def __init__(
+        self,
+        key: str,
+        icon_name: str,
+        title: str,
+        subtitle: str,
+        on_select: Callable[[str, str], None],
+        *,
+        show_divider: bool = True,
+        **kwargs,
+    ):
+        kwargs.setdefault("orientation", "horizontal")
+        kwargs.setdefault("size_hint", (1, None))
+        kwargs.setdefault("height", dp(68))
+        kwargs.setdefault("padding", (dp(2), dp(10), dp(2), dp(10)))
+        kwargs.setdefault("spacing", dp(14))
+        super().__init__(**kwargs)
+
+        self._key = key
+        self._title_text = title
+        self._on_select = on_select
+        self._show_divider = show_divider
+
+        with self.canvas.before:
+            self._press_color = Color(0, 0, 0, 0)
+            self._press_bg = RoundedRectangle(
+                pos=self.pos, size=self.size, radius=[dp(10)]
+            )
+            Color(*(_DIVIDER if show_divider else (0, 0, 0, 0)))
+            self._div_line = Line(
+                points=[self.x, self.y, self.right, self.y],
+                width=dp(0.8),
+            )
+
+        self.bind(pos=self._sync_canvas, size=self._sync_canvas)
+
+        icon_wrap = AnchorLayout(
+            size_hint=(None, 1),
+            width=dp(26),
+            anchor_x="center",
+            anchor_y="center",
+        )
+        icon_wrap.add_widget(_make_md_icon(icon_name, color=_CYAN, size_sp=21))
+        self.add_widget(icon_wrap)
+
+        # Fixed-height text column centered precisely with pos_hint
+        text_col = BoxLayout(
+            orientation="vertical",
+            size_hint=(1, None),
+            height=dp(41), # 20 (title) + 17 (subtitle) + 4 (spacing)
+            spacing=dp(4),
+            pos_hint={"center_y": 0.5},
+        )
+        text_col.add_widget(_make_label(title, _TEXT, 14.5, bold=True, height=dp(20)))
+        text_col.add_widget(_make_label(subtitle, _MUTED, 11.5, bold=False, height=dp(17)))
+        self.add_widget(text_col)
+
+        chev_wrap = AnchorLayout(
+            size_hint=(None, 1),
+            width=dp(22),
+            anchor_x="right",
+            anchor_y="center",
+        )
+        chev_wrap.add_widget(
+            _make_md_icon("chevron-right", color=_CHEVRON, size_sp=20)
+        )
+        self.add_widget(chev_wrap)
+
+    def _sync_canvas(self, *_args):
+        self._press_bg.pos = self.pos
+        self._press_bg.size = self.size
+        if self._show_divider:
+            self._div_line.points = [self.x, self.y, self.right, self.y]
+
+    def on_press(self):
+        self._press_color.rgba = _ROW_PRESS
+
+    def on_release(self):
+        self._press_color.rgba = (0, 0, 0, 0)
+        if self._on_select is not None:
+            self._on_select(self._key, self._title_text)
+
+    def on_touch_cancel(self, touch):
+        self._press_color.rgba = (0, 0, 0, 0)
+        return super().on_touch_cancel(touch)
+
+    def dispose(self):
+        self._on_select = None
+
+
+# -------------------------------------------------------------------------
+# HORIZONTAL DIVIDER
+# -------------------------------------------------------------------------
+
+class _Divider(Widget):
+    """Subtle horizontal divider."""
+
+    def __init__(self, **kwargs):
+        kwargs.setdefault("size_hint", (1, None))
+        kwargs.setdefault("height", dp(1))
+        super().__init__(**kwargs)
+        with self.canvas:
+            Color(*_DIVIDER)
+            self._line = Line(
+                points=[self.x, self.center_y, self.right, self.center_y],
+                width=dp(0.8),
+            )
+        self.bind(pos=self._sync, size=self._sync)
+
+    def _sync(self, *_args):
+        self._line.points = [self.x, self.center_y, self.right, self.center_y]
+
+
+# -------------------------------------------------------------------------
+# DETAIL SUB-PAGE VIEW (Ready for your own detailed content later)
+# -------------------------------------------------------------------------
+
+class _AboutDetailView(ScrollView):
+    """Lightweight detail view for a tapped About row."""
+
+    def __init__(
+        self,
+        title: str,
+        icon_name: str,
+        sections: list[tuple[str, str]],
+        **kwargs,
+    ):
+        kwargs.setdefault("size_hint", (1, 1))
+        kwargs.setdefault("do_scroll_x", False)
+        kwargs.setdefault("do_scroll_y", True)
+        kwargs.setdefault("effect_cls", DampedScrollEffect)
+        kwargs.setdefault("scroll_type", ["content", "bars"])
+        kwargs.setdefault("bar_width", dp(2))
+        kwargs.setdefault("bar_color", (*_CYAN[:3], 0.35))
+        kwargs.setdefault("bar_inactive_color", (0, 0, 0, 0))
+        super().__init__(**kwargs)
+
+        if isinstance(self.effect_y, DampedScrollEffect):
+            self.effect_y.friction = 0.045
+
+        container = BoxLayout(
+            orientation="vertical",
+            size_hint=(1, None),
+            padding=(dp(20), dp(18), dp(20), dp(28)),
+            spacing=dp(14),
+        )
+        container.bind(minimum_height=container.setter("height"))
+
+        header_row = BoxLayout(
+            orientation="horizontal",
+            size_hint=(1, None),
+            height=dp(32),
+            spacing=dp(10),
+        )
+        
+        # Wrap icon to center vertically with the heading
+        icon_wrap = AnchorLayout(
+            size_hint=(None, 1),
+            width=dp(24),
+            anchor_y="center",
+        )
+        icon_wrap.add_widget(_make_md_icon(icon_name, color=_CYAN, size_sp=22))
+        
+        header_row.add_widget(icon_wrap)
+        header_row.add_widget(_make_label(title, _TEXT, 19, bold=True, height=dp(32)))
+        container.add_widget(header_row)
+        container.add_widget(_Divider())
+
+        for sec_heading, body in sections:
+            block = BoxLayout(
+                orientation="vertical",
+                size_hint=(1, None),
+                spacing=dp(4),
+            )
+            block.bind(minimum_height=block.setter("height"))
+
+            if sec_heading:
+                block.add_widget(
+                    _make_label(sec_heading.upper(), _CYAN, 11, bold=True, height=dp(18))
+                )
+
+            b_lbl = Label(
+                text=body,
+                color=_TEXT if body != "Not available yet." else _MUTED,
+                font_size=sp(13.5),
+                halign="left",
+                valign="top",
+                size_hint=(1, None),
+            )
+            b_lbl.bind(
+                width=lambda inst, w: setattr(inst, "text_size", (w, None)),
+                texture_size=lambda inst, ts: setattr(
+                    inst, "height", max(dp(22), ts[1] + dp(4))
+                ),
+            )
+            block.add_widget(b_lbl)
+            container.add_widget(block)
+
+        self.add_widget(container)
+
+
+# -------------------------------------------------------------------------
+# MAIN ABOUT PAGE
+# -------------------------------------------------------------------------
+
+class AboutPage(FloatLayout):
+    """Scrollable About screen matching the approved SYNA 2.0 layout."""
 
     def __init__(
         self,
         diagnostics_manager=None,
         on_back: Callable[[], None] | None = None,
         localization_manager=None,
+        on_title_change: Callable[[str], None] | None = None,
         **kwargs,
     ):
-        kwargs.setdefault("orientation", "vertical")
         kwargs.setdefault("size_hint", (1, 1))
         super().__init__(**kwargs)
 
         self._diagnostics_manager = diagnostics_manager
         self._on_back = on_back
         self._localization_manager = localization_manager
-        self._disposed = False
-        self._draft_input = None
-        self._draft_status = None
-        self._diagnostic_consent = None
-        self._report_category = None
-        self._report_title = None
-        self._report_description = None
-        self._feedback_category = None
-        self._feedback_description = None
-        self._action_buttons: list[_ActionButton] = []
+        self._on_title_change = on_title_change
 
-        scroll = ScrollView(
+        self._disposed = False
+        self._rows: list[_AboutListRow] = []
+        self._row_icons: dict[str, str] = {
+            key: icon_name for key, icon_name, _, _ in _ABOUT_ROWS
+        }
+        self._brand_logo: _BrandLogo | None = None
+        self._detail_view: _AboutDetailView | None = None
+        self._saved_scroll_y = 1.0
+
+        self._main_scroll = ScrollView(
+            size_hint=(1, 1),
+            pos_hint={"x": 0, "y": 0},
             do_scroll_x=False,
             do_scroll_y=True,
+            effect_cls=DampedScrollEffect,
             bar_width=dp(2),
-            bar_color=(*_CYAN[:3], 0.40),
+            bar_color=(*_CYAN[:3], 0.35),
             bar_inactive_color=(0, 0, 0, 0),
+            scroll_type=["content", "bars"],
         )
+        if isinstance(self._main_scroll.effect_y, DampedScrollEffect):
+            self._main_scroll.effect_y.friction = 0.045
+
         self._content = BoxLayout(
             orientation="vertical",
             size_hint=(1, None),
-            padding=(dp(16), dp(14), dp(16), dp(22)),
-            spacing=dp(12),
+            padding=(dp(20), dp(14), dp(20), dp(32)),
+            spacing=dp(0),
         )
         self._content.bind(minimum_height=self._content.setter("height"))
-        scroll.add_widget(self._content)
-        self.add_widget(scroll)
 
         self._build_content()
+        self._main_scroll.add_widget(self._content)
+        self.add_widget(self._main_scroll)
 
-    def _build_content(self):
+    def _build_content(self) -> None:
         self._content.add_widget(self._build_hero())
-        self._content.add_widget(self._text_card("App Version", "SYNA 2.0"))
-        self._content.add_widget(self._text_card(
-            "What's New", "Updates and improvements will be listed here."
-        ))
-        self._content.add_widget(self._build_privacy_card())
-        self._content.add_widget(self._text_card(
-            "Terms & Conditions",
-            "Not available yet. No Terms & Conditions document or verified destination has been supplied.",
-        ))
-        self._content.add_widget(self._build_help_card())
-        self._content.add_widget(self._build_report_card())
-        self._content.add_widget(self._build_feedback_card())
-        self._content.add_widget(self._text_card(
-            "Acknowledgements",
-            "Built with Python, Kivy, and KivyMD, which are used by this project.",
-        ))
-        self._content.add_widget(self._text_card(
-            "Developer & Credits",
-            "Project origin and contributor details have not been provided in the supplied source.",
-        ))
+
+        div_wrap = BoxLayout(
+            orientation="vertical",
+            size_hint=(1, None),
+            height=dp(22),
+            padding=(0, dp(10), 0, dp(11)),
+        )
+        div_wrap.add_widget(_Divider())
+        self._content.add_widget(div_wrap)
+
+        self._content.add_widget(
+            _make_label(
+                "ABOUT & INFORMATION",
+                _TEXT,
+                12,
+                bold=True,
+                halign="left",
+                height=dp(26),
+            )
+        )
+        self._content.add_widget(Widget(size_hint=(1, None), height=dp(4)))
+
+        total = len(_ABOUT_ROWS)
+        for idx, (key, icon_name, title, subtitle) in enumerate(_ABOUT_ROWS):
+            row = _AboutListRow(
+                key=key,
+                icon_name=icon_name,
+                title=title,
+                subtitle=subtitle,
+                on_select=self._open_detail,
+                show_divider=(idx < total - 1),
+            )
+            self._rows.append(row)
+            self._content.add_widget(row)
+
+        self._content.add_widget(Widget(size_hint=(1, None), height=dp(28)))
         self._content.add_widget(self._build_footer())
 
-    def _build_hero(self):
+    def _build_hero(self) -> BoxLayout:
         hero = BoxLayout(
-            orientation="vertical", size_hint=(1, None), height=dp(168),
-            padding=(dp(12), dp(12), dp(12), dp(12)), spacing=dp(3),
+            orientation="vertical",
+            size_hint=(1, None),
+            padding=(dp(8), dp(6), dp(8), dp(6)),
+            spacing=dp(6),
         )
-        with hero.canvas.before:
-            Color(*_CARD)
-            self._hero_background = RoundedRectangle(
-                pos=hero.pos, size=hero.size, radius=[dp(14)]
-            )
-            Color(*_CYAN[:3], 0.78)
-            self._hero_border = Line(
-                rounded_rectangle=(hero.x, hero.y, hero.width, hero.height, dp(14)),
-                width=dp(1.1),
-            )
-        hero.bind(
-            pos=lambda *_: self._sync_hero(hero),
-            size=lambda *_: self._sync_hero(hero),
+        hero.bind(minimum_height=hero.setter("height"))
+
+        logo_holder = AnchorLayout(
+            size_hint=(1, None),
+            height=dp(96),
+            anchor_x="center",
+            anchor_y="center",
         )
-        hero.add_widget(_label("SYNA", _TEXT, 29, bold=True, height=dp(48)))
-        hero.add_widget(_label("Your Intelligent Assistant", _CYAN, 14, height=dp(24)))
-        hero.add_widget(_label("Version 2.0", _MUTED, 12, height=dp(21)))
-        hero.add_widget(_label("Intelligence, designed around you.", _TEXT, 13, height=dp(28)))
+        self._brand_logo = _BrandLogo()
+        logo_holder.add_widget(self._brand_logo)
+        hero.add_widget(logo_holder)
+
+        hero.add_widget(
+            _make_label("SYNA", _TEXT, 23, bold=True, halign="center", height=dp(30))
+        )
+        hero.add_widget(
+            _make_label(
+                "Your Intelligent Assistant",
+                _CYAN,
+                13,
+                bold=False,
+                halign="center",
+                height=dp(20),
+            )
+        )
+
+        pill_holder = AnchorLayout(
+            size_hint=(1, None),
+            height=dp(30),
+            anchor_x="center",
+            anchor_y="center",
+        )
+        pill_holder.add_widget(_VersionPill("Version 2.0"))
+        hero.add_widget(pill_holder)
+
+        hero.add_widget(
+            _make_label(
+                "Intelligence, designed around you.",
+                _MUTED,
+                11.5,
+                bold=False,
+                halign="center",
+                height=dp(20),
+            )
+        )
+
         return hero
 
-    def _sync_hero(self, hero):
-        self._hero_background.pos = hero.pos
-        self._hero_background.size = hero.size
-        self._hero_border.rounded_rectangle = (
-            hero.x, hero.y, hero.width, hero.height, dp(14)
+    def _build_footer(self) -> BoxLayout:
+        footer = BoxLayout(
+            orientation="vertical",
+            size_hint=(1, None),
+            spacing=dp(4),
         )
+        footer.bind(minimum_height=footer.setter("height"))
 
-    def _text_card(self, title: str, message: str):
-        card = _SectionCard(title)
-        message_label = _label(message, _TEXT, 12.5, height=dp(52))
-        message_label.valign = "top"
-        card.add_widget(message_label)
-        card.height = dp(106)
-        return card
-
-    def _build_privacy_card(self):
-        card = _SectionCard("Privacy & Data")
-        card.add_widget(_label(
-            "Verified behavior: the supplied Settings manager persists staged preferences only when Settings saves them. The Diagnostics manager keeps captured runtime records in memory.",
-            _TEXT, 12, height=dp(70),
-        ))
-        card.add_widget(_label(
-            "The supplied source does not connect an AI, speech, reporting, or feedback backend. Android permission behavior has not been documented here. Data Safety & Control remains a separate Settings menu item.",
-            _MUTED, 11.5, height=dp(68),
-        ))
-        card.height = dp(190)
-        return card
-
-    def _build_help_card(self):
-        card = _SectionCard("Help & Support")
-        card.add_widget(_label(
-            "Getting Started: open Chat from the dock.\nChat: use the existing chat interface.\nVoice: the Voice control exists, but its speech service is not connected yet.\nSettings: adjust available preferences and save changes.\nTroubleshooting: review captured runtime events in Diagnostics.",
-            _TEXT, 12, height=dp(126),
-        ))
-        card.height = dp(172)
-        return card
-
-    def _build_report_card(self):
-        card = _SectionCard("Report a Problem")
-        card.add_widget(_label(
-            "A local report draft can be prepared below. It is not submitted or uploaded.",
-            _MUTED, 11.5, height=dp(34),
-        ))
-        self._report_category = self._spinner(
-            "Problem category", ("Crash or error", "Incorrect behavior", "Performance", "Other")
+        lines = (
+            ("Designed and developed with technology", _MUTED, 11, False, dp(18)),
+            ("SYNA 2.0", _TEXT, 14, True, dp(22)),
+            ("Made with purpose.", _MUTED, 11, False, dp(18)),
+            ("© 2026 SYNA. All rights reserved.", _MUTED, 10.5, False, dp(18)),
         )
-        self._report_title = self._input("Short title", height=dp(38), multiline=False)
-        self._report_description = self._input("Description", height=dp(76), multiline=True)
-        card.add_widget(self._report_category)
-        card.add_widget(self._report_title)
-        card.add_widget(self._report_description)
+        for text, color, size, is_bold, h in lines:
+            footer.add_widget(
+                _make_label(text, color, size, bold=is_bold, halign="center", height=h)
+            )
 
-        consent_row = BoxLayout(size_hint=(1, None), height=dp(32), spacing=dp(8))
-        self._diagnostic_consent = CheckBox(size_hint=(None, None), size=(dp(28), dp(28)))
-        consent_row.add_widget(self._diagnostic_consent)
-        consent_row.add_widget(_label(
-            "Include diagnostic summaries only (optional)", _TEXT, 11.5, height=dp(30)
-        ))
-        card.add_widget(consent_row)
-        self._add_action(card, "PREPARE LOCAL REPORT", self._prepare_report)
-        card.height = dp(320)
-        return card
-
-    def _build_feedback_card(self):
-        card = _SectionCard("Send Feedback")
-        card.add_widget(_label(
-            "Prepare a local feedback draft. It is not sent automatically.",
-            _MUTED, 11.5, height=dp(32),
-        ))
-        self._feedback_category = self._spinner(
-            "Feedback category",
-            ("Feature suggestion", "UI/UX feedback", "General feedback", "Improvement idea"),
-        )
-        self._feedback_description = self._input("Your feedback", height=dp(76), multiline=True)
-        card.add_widget(self._feedback_category)
-        card.add_widget(self._feedback_description)
-        self._add_action(card, "PREPARE LOCAL FEEDBACK", self._prepare_feedback)
-        card.height = dp(224)
-        return card
-
-    def _build_footer(self):
-        footer = BoxLayout(orientation="vertical", size_hint=(1, None), height=dp(106), spacing=dp(2))
-        for text, color, size in (
-            ("Designed and developed with technology", _MUTED, 11),
-            ("SYNA 2.0", _TEXT, 15),
-            ("Made with purpose.", _MUTED, 11),
-            ("© 2026 SYNA. All rights reserved.", _MUTED, 10.5),
-        ):
-            label = _label(text, color, size, bold=text == "SYNA 2.0", height=dp(20))
-            label.halign = "center"
-            footer.add_widget(label)
         return footer
 
-    def _spinner(self, text: str, values: tuple[str, ...]):
-        return Spinner(
-            text=text, values=values, size_hint=(1, None), height=dp(38),
-            background_normal="", background_down="", background_color=_CYAN_DIM,
-            color=_TEXT, font_size=sp(11.5),
-        )
+    def _detail_sections_for(self, key: str) -> list[tuple[str, str]]:
+        """Return lightweight detail sections; you can expand text in each later."""
+        if key == "app_version":
+            return [
+                ("Application", "SYNA 2.0"),
+                ("Version", "2.0"),
+                (
+                    "Build & Runtime",
+                    "Built for Python 3.13, Kivy 2.3.1, and KivyMD 2.0.1.dev0 on Android.",
+                ),
+            ]
 
-    def _input(self, hint_text: str, *, height: float, multiline: bool):
-        return TextInput(
-            hint_text=hint_text, multiline=multiline, size_hint=(1, None), height=height,
-            background_normal="", background_active="", background_color=(0.004, 0.010, 0.018, 1),
-            foreground_color=_TEXT, hint_text_color=_MUTED, cursor_color=_CYAN,
-            padding=(dp(10), dp(8)), font_size=sp(11.5),
-        )
+        if key == "privacy_data":
+            return [
+                (
+                    "Local Preferences & Diagnostics",
+                    "Settings preferences are persisted locally when saved, and runtime "
+                    "diagnostics are managed by DiagnosticsManager.",
+                ),
+                (
+                    "Data Controls",
+                    "Manage chat access and deletion controls from Data Safety & Control "
+                    "in Settings.",
+                ),
+            ]
 
-    def _add_action(self, card, text: str, callback):
-        button = _ActionButton(text, callback)
-        self._action_buttons.append(button)
-        card.add_widget(button)
+        if key == "help_support":
+            return [
+                (
+                    "Getting Started",
+                    "Use Chat to interact with SYNA and Settings to customize language, "
+                    "preferences, and diagnostics.",
+                ),
+            ]
 
-    def _prepare_report(self):
+        if key == "acknowledgements":
+            return [
+                (
+                    "Built With",
+                    "Python, Kivy, and KivyMD.",
+                ),
+            ]
+
+        return [
+            ("", "Not available yet."),
+        ]
+
+    def _open_detail(self, key: str, title: str) -> None:
         if self._disposed:
             return
-        diagnostics = self._diagnostic_text() if self._diagnostic_consent.active else "Not included."
-        draft = (
-            "SYNA 2.0 Problem Report (local draft — not submitted)\n"
-            f"App version: 2.0\nCategory: {self._report_category.text}\n"
-            f"Title: {self._report_title.text.strip() or 'Not provided'}\n"
-            f"Description: {self._report_description.text.strip() or 'Not provided'}\n"
-            f"Diagnostics consent: {'Yes' if self._diagnostic_consent.active else 'No'}\n"
-            f"Diagnostic details: {diagnostics}"
-        )
-        self._show_draft(draft, "Local report draft prepared. It has not been submitted.")
 
-    def _prepare_feedback(self):
-        if self._disposed:
-            return
-        draft = (
-            "SYNA 2.0 Feedback (local draft — not submitted)\n"
-            "App version: 2.0\n"
-            f"Category: {self._feedback_category.text}\n"
-            f"Feedback: {self._feedback_description.text.strip() or 'Not provided'}"
-        )
-        self._show_draft(draft, "Local feedback draft prepared. It has not been submitted.")
+        if self._detail_view is not None:
+            Animation.cancel_all(self._detail_view, "opacity")
+            if self._detail_view.parent is self:
+                self.remove_widget(self._detail_view)
+            self._detail_view = None
 
-    def _diagnostic_text(self) -> str:
-        manager = self._diagnostics_manager
-        getter = getattr(manager, "get_records", None)
-        if not callable(getter):
-            return "No diagnostic manager is connected."
-        records = getter()[:8]
-        if not records:
-            return "No captured runtime records."
-        lines = []
-        for record in records:
-            lines.append(_redact_secrets(
-                f"{getattr(record, 'severity', 'UNKNOWN')}: "
-                f"{getattr(record, 'error_type', 'Runtime event')}"
-            ))
-        return "\n".join(lines)
+        self._saved_scroll_y = self._main_scroll.scroll_y
+        self._main_scroll.opacity = 0.0
+        self._main_scroll.disabled = True
+        if self._brand_logo is not None:
+            self._brand_logo.set_active(False)
 
-    def _show_draft(self, draft: str, status: str):
-        if self._draft_input is None:
-            self._draft_input = self._input("Prepared local draft", height=dp(142), multiline=True)
-            self._draft_input.readonly = True
-            self._draft_status = _label("", _MUTED, 11, height=dp(26))
-            copy_button = _ActionButton("COPY DRAFT", self._copy_draft)
-            self._action_buttons.append(copy_button)
-            self._content.add_widget(self._draft_input)
-            self._content.add_widget(copy_button)
-            self._content.add_widget(self._draft_status)
-        self._draft_input.text = _redact_secrets(draft)
-        self._draft_status.text = status
+        sections = self._detail_sections_for(key)
+        icon_name = self._row_icons.get(key, "information-outline")
+        detail = _AboutDetailView(title=title, icon_name=icon_name, sections=sections)
+        detail.opacity = 0.0
+        self._detail_view = detail
+        self.add_widget(detail)
 
-    def _copy_draft(self):
-        if self._draft_input is None:
-            return
-        self._draft_input.select_all()
-        try:
-            from kivy.core.clipboard import Clipboard
-            Clipboard.copy(self._draft_input.text)
-        except Exception:
-            self._draft_status.text = "Draft selected. Copy it using your device controls; it was not submitted."
-            return
-        self._draft_status.text = "Draft copied locally. It has not been submitted."
+        Animation(opacity=1.0, duration=0.14, t="out_quad").start(detail)
 
-    def dispose(self):
-        """Release page-owned callbacks when SettingsScreen leaves About."""
+        if self._on_title_change is not None:
+            self._on_title_change(title.upper())
+
+    def handle_back(self) -> bool:
+        """Return from a detail page to the main About list if one is open."""
+        if self._disposed or self._detail_view is None:
+            return False
+
+        detail = self._detail_view
+        self._detail_view = None
+        Animation.cancel_all(detail, "opacity")
+        if detail.parent is self:
+            self.remove_widget(detail)
+
+        self._main_scroll.disabled = False
+        self._main_scroll.scroll_y = self._saved_scroll_y
+        if self._brand_logo is not None:
+            self._brand_logo.set_active(True)
+
+        Animation.cancel_all(self._main_scroll, "opacity")
+        Animation(opacity=1.0, duration=0.14, t="out_quad").start(self._main_scroll)
+
+        if self._on_title_change is not None:
+            about_title = (
+                self._localization_manager.get("settings.about").upper()
+                if self._localization_manager is not None
+                else "ABOUT"
+            )
+            self._on_title_change(about_title)
+
+        return True
+
+    def dispose(self) -> None:
+        """Release widgets, shader tick, and callbacks safely."""
         if self._disposed:
             return
         self._disposed = True
-        for button in self._action_buttons:
-            button.dispose()
-        self._action_buttons.clear()
+
+        if self._brand_logo is not None:
+            self._brand_logo.dispose()
+            self._brand_logo = None
+
+        Animation.cancel_all(self._main_scroll, "opacity")
+        if self._detail_view is not None:
+            Animation.cancel_all(self._detail_view, "opacity")
+            if self._detail_view.parent is self:
+                self.remove_widget(self._detail_view)
+            self._detail_view = None
+
+        for row in self._rows:
+            row.dispose()
+        self._rows.clear()
+
         self._diagnostics_manager = None
         self._on_back = None
         self._localization_manager = None
+        self._on_title_change = None
